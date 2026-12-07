@@ -1,0 +1,42 @@
+# Hardened GitLab CI layout. Secrets are protected variables, deploy runs only
+# on protected refs, production needs approval through a protected environment.
+include:
+  - project: your-group/ci-templates
+    ref: REPLACE_WITH_40_CHAR_COMMIT_SHA   # pin to a SHA, not a branch (GL-04)
+    file: /templates/sast.yml
+
+stages: [test, build, deploy]
+
+default:
+  image: python:3.12-slim@sha256:REPLACE_WITH_DIGEST   # DEP-04
+  interruptible: true
+  timeout: 20m
+
+test:
+  stage: test
+  script:
+    - pip install --require-hashes -r requirements.lock
+    - pytest -q
+
+build:
+  stage: build
+  rules:
+    - if: $CI_COMMIT_REF_PROTECTED == "true"
+  script:
+    - python -m build --outdir dist/
+  artifacts:
+    paths: [dist/]
+    expire_in: 7 days
+
+deploy_production:
+  stage: deploy
+  rules:
+    - if: $CI_COMMIT_TAG && $CI_COMMIT_REF_PROTECTED == "true"
+  environment:
+    name: production            # protected environment with approvals (GL-03)
+  id_tokens:
+    AWS_OIDC_TOKEN:
+      aud: sts.amazonaws.com    # OIDC, no static keys (SEC-02)
+  tags: [deploy-pool]           # separate runner pool (RUN-03)
+  script:
+    - ./deploy/assume-role-and-deploy.sh

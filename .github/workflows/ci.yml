@@ -1,0 +1,48 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2b # v5.3.0
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: python -m pip install -r requirements.txt
+      - name: Validate control catalog
+        run: python scripts/validate_catalog.py
+      - name: Workflow checker fixtures
+        run: python scripts/run_fixture_tests.py
+      - name: Check this repo and the examples
+        run: python scripts/check_workflows.py .github/workflows examples/github-actions/hardened-release.yml
+      - name: Parse example YAML and JSON
+        run: |
+          python -c "import yaml,sys; [yaml.safe_load(open(f)) for f in sys.argv[1:]]" examples/gitlab/.gitlab-ci.yml examples/github-actions/dependabot.yml
+          python -m json.tool examples/cloud-oidc/aws-trust-policy.json > /dev/null
+          python -m json.tool examples/cloud-oidc/azure-federated-credential.json > /dev/null
+      - name: No em or en dashes in docs
+        run: |
+          python - <<'PY'
+          import pathlib, sys
+          bad = [f"{p}:{n}" for p in pathlib.Path(".").rglob("*")
+                 if p.suffix in {".md", ".yml", ".yaml", ".py"} and ".git" not in p.parts
+                 for n, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1)
+                 if "\u2014" in line or "\u2013" in line]
+          print("\n".join(bad) or "no em or en dashes")
+          sys.exit(1 if bad else 0)
+          PY

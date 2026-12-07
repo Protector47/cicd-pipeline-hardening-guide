@@ -1,0 +1,5 @@
+# Pipeline definitions need review from the platform security team (SRC-03).
+/.github/workflows/   @your-org/platform-security
+/.github/actions/     @your-org/platform-security
+/.github/CODEOWNERS   @your-org/platform-security
+/deploy/              @your-org/platform-security @your-org/sre

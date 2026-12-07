@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="300" viewBox="0 0 1200 300">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0b1220"/>
+      <stop offset="1" stop-color="#13263f"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="300" fill="url(#bg)"/>
+  <g stroke="#2f6fb3" stroke-width="3" fill="none" opacity="0.9">
+    <rect x="80" y="120" width="120" height="60" rx="8"/>
+    <rect x="260" y="120" width="120" height="60" rx="8"/>
+    <rect x="440" y="120" width="120" height="60" rx="8"/>
+    <path d="M200 150 H260 M380 150 H440"/>
+  </g>
+  <g font-family="Menlo, Consolas, monospace" font-size="16" fill="#9cc3ea" text-anchor="middle">
+    <text x="140" y="156">source</text>
+    <text x="320" y="156">build</text>
+    <text x="500" y="156">deploy</text>
+  </g>
+  <path d="M500 60 l26 10 v22 c0 16 -11 27 -26 33 c-15 -6 -26 -17 -26 -33 v-22 z" fill="#1f8a5b"/>
+  <path d="M489 88 l8 8 l15 -16" stroke="#ffffff" stroke-width="4" fill="none"/>
+  <text x="620" y="140" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="44" font-weight="700" fill="#ffffff">CI/CD Pipeline Hardening</text>
+  <text x="620" y="185" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="22" fill="#9cc3ea">GitHub Actions, GitLab CI, runners, secrets, provenance</text>
+  <text x="620" y="230" font-family="Menlo, Consolas, monospace" font-size="16" fill="#5f87b0">github.com/Protector47</text>
+</svg>

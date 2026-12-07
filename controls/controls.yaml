@@ -1,0 +1,349 @@
+# CI/CD pipeline hardening controls.
+# Fields: id, title, severity (critical|high|medium|low), platform (github|gitlab|any),
+# rationale, implement, verify, refs (optional).
+version: 1
+controls:
+  # Source control and change approval
+  - id: SRC-01
+    title: 'Protect the default and release branches'
+    severity: critical
+    platform: any
+    rationale: 'Pipelines trust whatever lands on main. If anyone with write access can push there directly, every other control is optional.'
+    implement: 'Use a branch ruleset (GitHub) or protected branch (GitLab) on main and release/*. Block force push and deletion. Require pull or merge requests.'
+    verify: "GitHub: Settings > Rules > Rulesets shows an active ruleset targeting the default branch with 'Restrict deletions', 'Block force pushes', and 'Require a pull request'. Try a direct push from a test account; it must be rejected."
+  - id: SRC-02
+    title: 'Require at least one approval from someone other than the author'
+    severity: high
+    platform: any
+    rationale: 'Self approved merges turn one compromised developer account into a production deploy.'
+    implement: "GitHub: require 1+ approvals and 'Require approval of the most recent reviewable push'. GitLab: approval rules with 'Prevent approval by author' and 'Prevent approvals by users who add commits'."
+    verify: 'Open a test PR, push a new commit after approval, confirm the approval is dismissed and merge is blocked.'
+  - id: SRC-03
+    title: 'CODEOWNERS on pipeline definitions'
+    severity: high
+    platform: any
+    rationale: 'Workflow files are code that runs with secrets. Changes to them need a reviewer who understands that.'
+    implement: 'Add CODEOWNERS entries for .github/workflows/, .github/actions/, .gitlab-ci.yml, ci/ and any deploy scripts. Enable ''Require review from Code Owners''.'
+    verify: 'Open a PR that only touches a workflow file. The platform-security or platform team must be requested automatically and its approval must be required.'
+  - id: SRC-04
+    title: 'Require status checks before merge'
+    severity: medium
+    platform: any
+    rationale: 'Security gates that can be skipped are advisory only.'
+    implement: 'Mark SAST, dependency and secret scanning jobs as required checks. Require branches to be up to date before merge for release branches.'
+    verify: 'Ruleset or protected branch settings list the security jobs as required. A PR with a failing scan cannot be merged by a non-admin.'
+  - id: SRC-05
+    title: 'Limit who can bypass branch rules'
+    severity: high
+    platform: any
+    rationale: 'Admins who bypass rules by habit make the rules meaningless during an incident.'
+    implement: 'Keep the bypass list empty or limited to a break-glass team. Turn on ''Do not allow bypassing the above settings'' for classic protection.'
+    verify: 'Export the ruleset JSON (gh api repos/OWNER/REPO/rulesets/ID) and check bypass_actors. Review the audit log for bypass events monthly.'
+  - id: SRC-06
+    title: 'Require signed commits or signed tags on release refs'
+    severity: low
+    platform: any
+    rationale: 'Signature checks make it harder to slip in a commit under a colleague''s name and give you a clean audit trail for releases.'
+    implement: 'Require signed commits on release branches, or sign release tags with Sigstore gitsign or SSH keys registered to the org.'
+    verify: 'git log --show-signature on the release branch shows valid signatures for every commit since the rule was enabled.'
+
+  # GitHub Actions
+  - id: GHA-01
+    title: 'Set default GITHUB_TOKEN permissions to read only'
+    severity: critical
+    platform: github
+    rationale: 'Older orgs default to read/write on every scope. Any compromised step then gets push access to the repo.'
+    implement: 'Org Settings > Actions > General > Workflow permissions = ''Read repository contents and packages permissions''. Disable ''Allow GitHub Actions to create and approve pull requests''.'
+    verify: 'gh api orgs/ORG/actions/permissions/workflow returns default_workflow_permissions "read" and can_approve_pull_request_reviews false.'
+  - id: GHA-02
+    title: 'Declare explicit permissions in every workflow'
+    severity: high
+    platform: github
+    rationale: 'Explicit blocks document intent and stay safe even if the org default changes later.'
+    implement: 'Add a top level ''permissions: {}'' or ''contents: read'' and grant extra scopes per job only where needed.'
+    verify: 'python scripts/check_workflows.py .github/workflows reports no GHA-02 findings.'
+  - id: GHA-03
+    title: 'Pin third party actions to a full commit SHA'
+    severity: high
+    platform: github
+    rationale: 'Tags are mutable. A compromised action maintainer can retag v4 to malicious code and every consumer runs it on the next build. This happened with tj-actions/changed-files in March 2025.'
+    implement: 'Reference actions as owner/repo@<40 char sha> with the version in a trailing comment. Let Dependabot or Renovate bump the SHA.'
+    verify: 'python scripts/check_workflows.py reports no GHA-03 findings. Org policy ''Require actions to be pinned to a full-length commit SHA'' is enabled where available.'
+  - id: GHA-04
+    title: 'Restrict which actions may run'
+    severity: high
+    platform: github
+    rationale: 'An allow list stops a developer from pulling in an unknown action with access to secrets.'
+    implement: 'Org Settings > Actions > Policies = ''Allow enterprise, and select non-enterprise, actions and reusable workflows''. Allow GitHub-authored, verified creators you trust, and named actions.'
+    verify: 'gh api orgs/ORG/actions/permissions returns allowed_actions "selected". Review the selected list quarterly.'
+  - id: GHA-05
+    title: 'Never check out PR head code in pull_request_target or workflow_run'
+    severity: critical
+    platform: github
+    rationale: 'These triggers run with repository secrets and a write token. Checking out and building fork code there hands both to the fork author.'
+    implement: 'Use pull_request for anything that builds or tests contributor code. Keep pull_request_target for labeling or commenting only, with no checkout of github.event.pull_request.head.*.'
+    verify: 'python scripts/check_workflows.py reports no GHA-05 findings. Search the org for ''pull_request_target'' and review each hit.'
+  - id: GHA-06
+    title: 'Do not interpolate untrusted event data into run scripts'
+    severity: critical
+    platform: github
+    rationale: '${{ github.event.issue.title }} and similar values are expanded into the shell script before it runs. A crafted title becomes shell code.'
+    implement: 'Pass untrusted values through env and reference them as "$VAR" in the script. Treat titles, bodies, branch names, commit messages, labels and author fields as untrusted.'
+    verify: 'python scripts/check_workflows.py reports no GHA-06 findings.'
+  - id: GHA-07
+    title: 'Require approval for workflows from first time and outside contributors'
+    severity: high
+    platform: github
+    rationale: 'Public repos otherwise run fork PR workflows automatically, which can burn runner minutes or target self hosted runners.'
+    implement: 'Settings > Actions > General > ''Require approval for all outside collaborators''.'
+    verify: 'gh api repos/OWNER/REPO/actions/permissions/fork-pr-contributor-approval (or the settings page) shows the strictest option.'
+  - id: GHA-08
+    title: 'Set persist-credentials false on checkout'
+    severity: medium
+    platform: github
+    rationale: 'actions/checkout writes the token into .git/config by default. Any later step, including build scripts from dependencies, can read it.'
+    implement: "Add 'with: persist-credentials: false' to every actions/checkout step that does not need to push."
+    verify: 'python scripts/check_workflows.py reports no GHA-08 findings.'
+  - id: GHA-09
+    title: 'Use environments with required reviewers for production deploys'
+    severity: high
+    platform: github
+    rationale: 'Environment protection puts a human gate and branch restriction in front of production secrets.'
+    implement: 'Create a production environment. Add required reviewers, restrict deployment branches to main and release tags, and store production secrets only in that environment.'
+    verify: 'gh api repos/OWNER/REPO/environments/production shows protection_rules with required_reviewers and a deployment_branch_policy.'
+  - id: GHA-10
+    title: 'Disable caches on release and privileged jobs'
+    severity: medium
+    platform: github
+    rationale: 'Caches are shared across branches with weak isolation. A poisoned cache from a low trust job can be restored into a release build.'
+    implement: 'Do not use actions/cache or setup-* cache options in jobs that publish artifacts or deploy. Build releases from a clean state.'
+    verify: 'Review release workflows; no cache steps and no ''cache:'' inputs on setup actions.'
+  - id: GHA-11
+    title: 'Set timeouts and concurrency on every job'
+    severity: low
+    platform: github
+    rationale: 'Hung jobs hold runners and tokens open. Parallel deploys of the same environment cause partial rollouts.'
+    implement: 'Add timeout-minutes to every job. Use a concurrency group per environment for deploy jobs.'
+    verify: 'python scripts/check_workflows.py reports no GHA-11 findings.'
+  - id: GHA-12
+    title: 'Keep reusable workflows in a controlled repository'
+    severity: medium
+    platform: github
+    rationale: 'Central reusable workflows let you fix a pipeline weakness once. Calling them by branch name lets anyone with write on that repo change every caller.'
+    implement: 'Store shared workflows in a repo with the same branch protection as production code. Callers reference them by SHA or by protected tag.'
+    verify: 'Search for ''uses: ORG/*/.github/workflows/'' and confirm each reference is a SHA or protected tag.'
+
+  # GitLab CI
+  - id: GL-01
+    title: 'Mark deploy variables as protected and masked'
+    severity: critical
+    platform: gitlab
+    rationale: 'Unprotected variables are exposed to pipelines on any branch, including a branch pushed by a developer who cannot merge.'
+    implement: 'Set ''Protected'' and ''Masked and hidden'' on every credential variable. Only protected branches and tags then receive them.'
+    verify: 'Settings > CI/CD > Variables shows the protected and masked flags on every secret. Run a pipeline on an unprotected branch and confirm the variable is empty.'
+  - id: GL-02
+    title: 'Restrict the CI_JOB_TOKEN allowlist'
+    severity: high
+    platform: gitlab
+    rationale: 'By default a job token from one project may reach other projects. Limit it to the projects that need it.'
+    implement: 'Settings > CI/CD > Job token permissions. Enable ''Limit access to this project'' and add only the projects that must pull from it.'
+    verify: 'The allowlist contains named projects only. A pipeline in an unlisted project fails to clone or pull packages with CI_JOB_TOKEN.'
+  - id: GL-03
+    title: 'Protect environments and require deployment approval'
+    severity: high
+    platform: gitlab
+    rationale: 'Protected environments stop anyone with Developer role from deploying to production.'
+    implement: 'Settings > CI/CD > Protected environments. Allow deploy only to a named group and set required approvals.'
+    verify: 'A Developer account cannot run the production deploy job. The approval count is shown on the deployment.'
+  - id: GL-04
+    title: 'Pin included templates and components'
+    severity: high
+    platform: gitlab
+    rationale: 'include:project with a moving ref pulls whatever is on that branch today.'
+    implement: 'Use include with ref set to a commit SHA or protected tag. For CI/CD components, pin to an exact version, not ~latest.'
+    verify: 'grep -n "include" .gitlab-ci.yml shows ref or @version values that are SHAs or exact tags.'
+  - id: GL-05
+    title: 'Restrict pipelines for merge requests from forks'
+    severity: high
+    platform: gitlab
+    rationale: 'Fork MR pipelines run in the fork by default. Running them in the parent project gives fork code access to parent variables and runners.'
+    implement: 'Only run parent project pipelines for fork MRs after a maintainer has reviewed the diff. Keep secrets protected so they are not available there.'
+    verify: 'Review merge request pipeline settings and confirm no fork MR pipelines run in the parent project without manual action.'
+  - id: GL-06
+    title: 'Keep pipeline configuration under CODEOWNERS and protected files'
+    severity: medium
+    platform: gitlab
+    rationale: 'Same reason as SRC-03. The pipeline file is code with access to deploy credentials.'
+    implement: 'Add .gitlab-ci.yml and ci/ to CODEOWNERS with ''Require code owner approval'' on protected branches. Consider an external CI config path in a locked project.'
+    verify: 'An MR touching .gitlab-ci.yml requires approval from the listed owners.'
+
+  # Runners
+  - id: RUN-01
+    title: 'Do not attach self hosted runners to public repositories'
+    severity: critical
+    platform: any
+    rationale: 'Anyone who can open a PR can run code on the runner host. On a persistent runner that code can stay there.'
+    implement: 'Use hosted runners for public repos. Restrict self hosted runner groups to selected private repositories.'
+    verify: 'gh api orgs/ORG/actions/runner-groups lists no group with allows_public_repositories true.'
+  - id: RUN-02
+    title: 'Make self hosted runners ephemeral'
+    severity: high
+    platform: any
+    rationale: 'A persistent runner keeps files, credentials and processes from earlier jobs. One malicious job can tamper with every job after it.'
+    implement: 'Register runners with --ephemeral (GitHub) or use an autoscaling executor that destroys the VM or pod after each job (Actions Runner Controller, GitLab fleeting or docker-autoscaler).'
+    verify: 'Runner hostnames or pod names change on every job. No runner has been online for more than one job duration.'
+  - id: RUN-03
+    title: 'Separate runner pools by trust level'
+    severity: high
+    platform: any
+    rationale: 'The runner that builds untrusted PRs should not be the runner that holds production deploy credentials.'
+    implement: 'Use separate runner groups or tags for PR builds, main builds and deploys. Only the deploy pool has network routes and IAM roles for production.'
+    verify: 'Runner group to repository and workflow mapping is documented in templates/runner-inventory.csv and matches the platform settings.'
+  - id: RUN-04
+    title: 'Do not run privileged containers or mount the Docker socket'
+    severity: high
+    platform: any
+    rationale: 'privileged=true or /var/run/docker.sock gives the job root on the host.'
+    implement: 'Use rootless builders (BuildKit rootless, kaniko, buildah) for image builds. Keep privileged = false in GitLab runner config.toml.'
+    verify: 'grep privileged /etc/gitlab-runner/config.toml shows false. Pod specs for runner jobs have no hostPath to docker.sock.'
+  - id: RUN-05
+    title: 'Restrict runner egress'
+    severity: medium
+    platform: any
+    rationale: 'Egress control turns credential theft from a silent event into a blocked and logged connection.'
+    implement: 'Allow outbound traffic only to your SCM, registries, package mirrors and cloud APIs. On hosted runners use an egress monitor such as Harden-Runner in audit then block mode.'
+    verify: 'From a test job, curl to a non-allowed domain fails and appears in the egress log.'
+  - id: RUN-06
+    title: 'Give runner hosts no standing cloud credentials'
+    severity: high
+    platform: any
+    rationale: 'A role attached to the runner VM is available to every job on that runner, trusted or not.'
+    implement: 'No instance profile or node level role with write access. Jobs obtain credentials through OIDC per job (SEC-02).'
+    verify: 'From a PR build job, the cloud metadata endpoint returns no role, or a role with no permissions. IMDSv2 hop limit is 1 for container runners.'
+
+  # Secrets and credentials
+  - id: SEC-01
+    title: 'Inventory pipeline secrets and owners'
+    severity: medium
+    platform: any
+    rationale: 'You cannot rotate what you do not know exists.'
+    implement: 'Keep a list of every CI secret, scope (org, repo, environment), owner, and rotation date. Remove unused ones.'
+    verify: 'gh secret list at org, repo and environment levels matches the inventory. Nothing older than the rotation policy.'
+  - id: SEC-02
+    title: 'Use OIDC federation instead of long lived cloud keys'
+    severity: critical
+    platform: any
+    rationale: 'Static access keys in CI are the most common path from a pipeline compromise to a cloud compromise.'
+    implement: 'Configure GitHub or GitLab OIDC trust in AWS, Azure or GCP. Delete static keys. See examples/cloud-oidc/.'
+    verify: 'No AWS_ACCESS_KEY_ID, AZURE_CLIENT_SECRET or service account JSON in CI secrets. Cloud audit logs show AssumeRoleWithWebIdentity or federated sign-ins from the CI issuer.'
+  - id: SEC-03
+    title: 'Scope OIDC trust to repository, ref and environment'
+    severity: critical
+    platform: any
+    rationale: 'A trust policy that matches ''repo:ORG/*'' lets any repository in the org, or any branch, assume the production role.'
+    implement: 'Match the full sub claim, for example repo:ORG/REPO:environment:production. Always check aud. Never use a wildcard on the org alone.'
+    verify: 'Review each role trust policy. Try assuming the role from a feature branch; it must fail.'
+  - id: SEC-04
+    title: 'Block secrets from reaching logs and artifacts'
+    severity: high
+    platform: any
+    rationale: 'Masking catches exact matches only. Base64, JSON and URL encoded secrets get printed and uploaded.'
+    implement: 'Do not echo secrets or enable set -x in steps that use them. Do not write secrets to files inside upload paths. Register derived values with ::add-mask::.'
+    verify: 'Run secret scanning on downloaded logs and artifacts for a sample of pipelines each quarter.'
+  - id: SEC-05
+    title: 'Run secret scanning with push protection'
+    severity: high
+    platform: any
+    rationale: 'Secrets committed to the repo end up in every clone and every CI checkout.'
+    implement: 'Enable GitHub secret scanning and push protection, or GitLab secret push protection. Add a pre-commit hook such as gitleaks for local catches.'
+    verify: 'Push a test token in the provider''s documented test format; the push is blocked.'
+  - id: SEC-06
+    title: 'Rotate CI credentials after any suspected pipeline compromise'
+    severity: high
+    platform: any
+    rationale: 'Assume any secret available to a compromised job is gone.'
+    implement: 'Keep a runbook that maps workflows to secrets so you can rotate the right set within hours. See guides/07-monitoring-and-response.md.'
+    verify: 'Tabletop the runbook once a year and record the time to rotate all secrets for one repo.'
+
+  # Dependencies and build integrity
+  - id: DEP-01
+    title: 'Use lockfiles and frozen installs in CI'
+    severity: high
+    platform: any
+    rationale: 'Floating versions mean the build you tested is not the build you shipped.'
+    implement: 'npm ci, pip install --require-hashes, go mod download with go.sum, mvn with a verified dependency lock or checksum policy.'
+    verify: 'CI logs show frozen install commands. A PR that changes a dependency changes the lockfile.'
+  - id: DEP-02
+    title: 'Pull dependencies through an internal proxy or mirror'
+    severity: medium
+    platform: any
+    rationale: 'A proxy gives you one place to block a malicious package version and a record of who pulled it.'
+    implement: 'Route npm, PyPI, Maven and container pulls through Artifactory, Nexus or a cloud artifact registry with upstream caching.'
+    verify: 'Runner egress logs show package traffic only to the proxy.'
+  - id: DEP-03
+    title: 'Automate dependency and action updates with review'
+    severity: medium
+    platform: any
+    rationale: 'Pinned SHAs and lockfiles go stale without automation.'
+    implement: 'Enable Dependabot or Renovate for package ecosystems and github-actions. Group minor updates. Keep human review.'
+    verify: '.github/dependabot.yml or renovate.json includes the github-actions ecosystem.'
+  - id: DEP-04
+    title: 'Pin base images by digest'
+    severity: medium
+    platform: any
+    rationale: 'Image tags move. A digest is what you scanned.'
+    implement: 'FROM image@sha256:... in Dockerfiles and in job image fields for release pipelines. Let Renovate update digests.'
+    verify: 'grep -rn "FROM" Dockerfile* shows @sha256 on release images.'
+
+  # Artifacts and provenance
+  - id: ART-01
+    title: 'Generate build provenance for release artifacts'
+    severity: high
+    platform: any
+    rationale: 'Provenance links an artifact to the commit, workflow and runner that built it. Without it you cannot tell your build from a lookalike.'
+    implement: 'Use actions/attest-build-provenance or the SLSA GitHub generator. On GitLab, enable artifact attestation or use cosign attest in the release job.'
+    verify: 'gh attestation verify ARTIFACT --owner ORG succeeds for the latest release.'
+  - id: ART-02
+    title: 'Sign container images and verify at deploy'
+    severity: high
+    platform: any
+    rationale: 'Signing without verification is paperwork. The admission controller or deploy step must refuse unsigned images.'
+    implement: 'cosign sign with keyless OIDC in CI. Verify with cosign verify, Kyverno or Sigstore policy-controller before deploy.'
+    verify: 'Deploy an unsigned test image to staging; it is rejected.'
+  - id: ART-03
+    title: 'Generate an SBOM for each release'
+    severity: medium
+    platform: any
+    rationale: 'SBOMs let you answer "are we affected" in minutes when the next library CVE drops.'
+    implement: 'Generate CycloneDX or SPDX with syft or the build tool plugin. Attach to the release and attest it.'
+    verify: 'The latest release has an SBOM attached and an attestation that references the artifact digest.'
+  - id: ART-04
+    title: 'Separate build and publish permissions'
+    severity: medium
+    platform: any
+    rationale: 'The job that runs tests and third party code should not hold registry push credentials.'
+    implement: 'Build in one job with read only permissions. Publish in a later job that downloads the artifact, verifies its digest, and holds packages write or registry credentials.'
+    verify: 'Release workflow shows packages write or id-token write only on the publish job.'
+
+  # Monitoring and response
+  - id: MON-01
+    title: 'Stream SCM and CI audit logs to your SIEM'
+    severity: high
+    platform: any
+    rationale: 'Changes to rules, runners, secrets and workflows are the events you will need during an incident.'
+    implement: 'Enable GitHub audit log streaming or GitLab audit event streaming to the SIEM. Retain at least one year.'
+    verify: 'Search the SIEM for a ruleset change made today and find it.'
+  - id: MON-02
+    title: 'Alert on high risk pipeline changes'
+    severity: high
+    platform: any
+    rationale: 'Most pipeline attacks start with a settings or workflow change that nobody reviews.'
+    implement: 'Alert on branch protection or ruleset removal, new self hosted runner registration, org secret creation, Actions policy changes, new deploy keys, and pull_request_target added to a workflow.'
+    verify: 'Trigger each event in a test org and confirm the alert fires. See guides/07-monitoring-and-response.md for event names.'
+  - id: MON-03
+    title: 'Review OIDC role usage'
+    severity: medium
+    platform: any
+    rationale: 'Federated roles used from unexpected repos or refs are an early sign of a trust policy that is too wide.'
+    implement: 'Query cloud audit logs for AssumeRoleWithWebIdentity grouped by sub claim. Alert on a sub that is not on the expected list.'
+    verify: 'The saved query returns only the expected repo and environment combinations.'

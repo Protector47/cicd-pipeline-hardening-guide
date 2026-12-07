@@ -1,0 +1,3 @@
+runner_pool,platform,hosting,ephemeral,repos_or_projects,triggers_allowed,network_egress,cloud_identity,owner,last_reviewed
+pr,github,hosted,yes,all private repos,pull_request,default hosted,none,platform-team,
+deploy,github,self-hosted ARC,yes,payments-api;web,environment:production,prod VPC only,per job OIDC,platform-team,

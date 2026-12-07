@@ -1,0 +1,14 @@
+# GitLab runner config.toml excerpt for a docker executor (RUN-02, RUN-04).
+concurrent = 4
+
+[[runners]]
+  name = "pr-pool-ephemeral"
+  executor = "docker"
+  [runners.docker]
+    privileged = false
+    disable_cache = true
+    volumes = ["/cache"]          # never mount /var/run/docker.sock
+    pull_policy = ["always"]
+    allowed_pull_policies = ["always"]
+    cap_drop = ["ALL"]
+    security_opt = ["no-new-privileges:true"]

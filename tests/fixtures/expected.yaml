@@ -1,0 +1,6 @@
+# Expected control IDs per bad fixture (order does not matter, counts do).
+unpinned-and-no-perms.yml: [GHA-02, GHA-11, GHA-03, GHA-08, GHA-03]
+prt-checkout-head.yml: [GHA-05]
+script-injection.yml: [GHA-06, GHA-06]
+reusable-by-branch.yml: [GHA-12]
+docker-tag.yml: [DEP-04]
